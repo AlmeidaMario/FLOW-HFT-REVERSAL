@@ -393,7 +393,7 @@ flowchart TD
 
     G -->|Nao| K([Continua\nOperando]):::active
 
-    F --> L([Dia Encerrado]):::end
+    F --> L([Dia Encerrado]):::finished
     J --> L
 
     classDef start fill:#0f3460,stroke:#00d4ff,color:#e0e0e0
@@ -405,7 +405,7 @@ flowchart TD
     classDef profit fill:#335500,stroke:#88ff00,color:#ffffff,stroke-width:3px
     classDef achieved fill:#334400,stroke:#ffcc00,color:#ffcc00
     classDef active fill:#003300,stroke:#00ff88,color:#00ff88
-    classDef end fill:#1a1a2e,stroke:#888888,color:#999999
+    classDef finished fill:#1a1a2e,stroke:#888888,color:#999999
 ```
 
 ### 4.6 Ciclo Completo do Dia (Visao Timeline)
@@ -439,7 +439,7 @@ flowchart LR
 
     L --> O{DD ou\nMeta?}
     O -->|Nao| I
-    O -->|Sim| P([DIA\nENCERRADO]):::end
+    O -->|Sim| P([DIA\nENCERRADO]):::finished
 
     classDef time fill:#0f3460,stroke:#00d4ff,color:#00d4ff
     classDef delta fill:#16213e,stroke:#00ff88,color:#e0e0e0
@@ -451,7 +451,7 @@ flowchart LR
     classDef partial fill:#004400,stroke:#88ff88,color:#e0e0e0
     classDef stop fill:#660000,stroke:#ff4444,color:#ff4444
     classDef target fill:#005500,stroke:#00ff00,color:#ffffff,stroke-width:3px
-    classDef end fill:#1a1a2e,stroke:#888888,color:#999999
+    classDef finished fill:#1a1a2e,stroke:#888888,color:#999999
     classDef check fill:#1a1a2e,stroke:#ffcc00,color:#e0e0e0
 ```
 
