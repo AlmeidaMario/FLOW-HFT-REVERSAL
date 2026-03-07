@@ -71,7 +71,14 @@ namespace NinjaTrader.NinjaScript.Strategies
         private double _barDelta          = 0;        // cumulative delta da barra atual
         private long   _barVolume         = 0;        // volume acumulado na barra
 
+        // ─── Filtro ADX (consolidação) ─────────────────────────────────────────────
+        private bool _enableADXFilter    = true;      // habilita filtro ADX
+        private int  _adxPeriod          = 14;        // período do ADX
+        private int  _adxThreshold       = 25;        // limiar: ADX >= threshold = tendência
+        private ADX  _adxIndicator;                   // referência ao indicador nativo
+
         // ─── Parâmetros do Trailing Stop ───────────────────────────────────────────
+        private bool _enableTrailingStop = true;     // habilita trailing stop (false = breakeven após parcial)
         private int  _trailProfitTrigger = 4;       // ticks de lucro para ativar trailing
         private int  _trailFrequency     = 4;       // frequência de ajuste em ticks
         private double _maxDrawDown       = 120;     // drawdown máximo em dólares
@@ -116,6 +123,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetTicks   = 200;
                 StopLossTicks = 80;
 
+                EnableADXFilter    = true;
+                ADXPeriod          = 14;
+                ADXThreshold       = 25;
+
+                EnableTrailingStop = true;
                 TrailProfitTrigger = 4;
                 TrailFrequency     = 4;
                 MaxDrawDown        = 150;
@@ -135,6 +147,9 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 // ── Série tick para cálculo de Cumulative Delta ──────────────────────
                 AddDataSeries(BarsPeriodType.Tick, 1);
+
+                // ── Indicador ADX para filtro de consolidação ────────────────────────
+                _adxIndicator = ADX(ADXPeriod);
             }
         }
 
@@ -261,19 +276,31 @@ namespace NinjaTrader.NinjaScript.Strategies
 
                 _firstBarDone = true;
 
+                // ── Filtro ADX: se habilitado e ADX < threshold, mercado consolidado → não opera ──
+                double adxValue = _adxIndicator[0];
+                if (EnableADXFilter && adxValue < ADXThreshold)
+                {
+                    Print($"[FLOW_HFT] ADX={adxValue:F1} < {ADXThreshold} — mercado consolidado, aguardando próxima vela. (Delta={_barDelta:F0}  Vol={_barVolume})");
+                    _firstBarDone  = false;
+                    _decisionMade  = false;
+                    _barDelta      = 0;
+                    _barVolume     = 0;
+                    return;
+                }
+
                 if (_firstBarDirection == 1)
                 {
-                    Print($"[FLOW_HFT] Sinal COMPRA (Delta={_barDelta:F0}  Vol={_barVolume})");
+                    Print($"[FLOW_HFT] Sinal COMPRA (Delta={_barDelta:F0}  Vol={_barVolume}  ADX={adxValue:F1})");
                     OpenLong();
                 }
                 else if (_firstBarDirection == -1)
                 {
-                    Print($"[FLOW_HFT] Sinal VENDA (Delta={_barDelta:F0}  Vol={_barVolume})");
+                    Print($"[FLOW_HFT] Sinal VENDA (Delta={_barDelta:F0}  Vol={_barVolume}  ADX={adxValue:F1})");
                     OpenShort();
                 }
                 else
                 {
-                    Print($"[FLOW_HFT] Delta neutro — aguardando próxima vela. (Delta={_barDelta:F0}  Vol={_barVolume})");
+                    Print($"[FLOW_HFT] Delta neutro — aguardando próxima vela. (Delta={_barDelta:F0}  Vol={_barVolume}  ADX={adxValue:F1})");
                     _firstBarDone  = false;
                     _decisionMade  = false;
                     _barDelta      = 0;
@@ -281,8 +308,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 }
             }
 
-            // ── Trailing Stop ────────────────────────────────────────────────────────
-            UpdateTrailingStop();
+            // ── Trailing Stop / Breakeven ──────────────────────────────────────────
+            if (EnableTrailingStop)
+                UpdateTrailingStop();
         }
 
         // ─── Painel de informações no gráfico ─────────────────────────────────────────
@@ -355,9 +383,11 @@ namespace NinjaTrader.NinjaScript.Strategies
                 " PnL Aberto: {5}\n" +
                 " PnL Total:  {6}\n" +
                 "-------------------------\n" +
+                " SL Mode:    {13}\n" +
                 " Trail SL:   {10}\n" +
                 " Max DD:     ${11:N0}\n" +
                 " Delta:      {12}\n" +
+                " ADX:        {14}\n" +
                 " SL:{7}t  Parcial:{8}t  Alvo:{9}t",
                 status,
                 _activeContracts,
@@ -371,7 +401,9 @@ namespace NinjaTrader.NinjaScript.Strategies
                 TargetTicks,
                 _currentStopPrice > 0 ? _currentStopPrice.ToString("F2") : "---",
                 MaxDrawDown,
-                _barDelta != 0 ? _barDelta.ToString("F0") : "---"
+                _barDelta != 0 ? _barDelta.ToString("F0") : "---",
+                EnableTrailingStop ? "TRAILING" : "BREAKEVEN",
+                EnableADXFilter && _adxIndicator != null && CurrentBar > ADXPeriod ? string.Format("{0:F1} ({1})", _adxIndicator[0], _adxIndicator[0] >= ADXThreshold ? "TEND" : "CONS") : "OFF"
             );
 
             Draw.TextFixed(this, "FlowHUD", display, TextPosition.TopLeft,
@@ -594,6 +626,14 @@ namespace NinjaTrader.NinjaScript.Strategies
                     // Primeira saída por profit = parcial
                     _activeContracts -= quantity;
                     Print($"[FLOW_HFT] Parcial @ {price:F2} Qtd={quantity}. Contratos restantes: {_activeContracts}");
+
+                    // Breakeven: quando trailing desabilitado, move stop para preço de entrada
+                    if (!EnableTrailingStop && _lastEntryPrice > 0)
+                    {
+                        _currentStopPrice = _lastEntryPrice;
+                        SetStopLoss(CalculationMode.Price, _currentStopPrice);
+                        Print($"[FLOW_HFT] BREAKEVEN ativado @ {_currentStopPrice:F2}");
+                    }
                 }
                 else if (_activeContracts < Contracts)
                 {
@@ -669,6 +709,40 @@ namespace NinjaTrader.NinjaScript.Strategies
         {
             get { return _stopLossTicks; }
             set { _stopLossTicks = Math.Max(1, value); }
+        }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Habilitar Filtro ADX", Description = "Quando habilitado, só abre a 1ª entrada se ADX >= threshold (tendência). Evita operar em consolidação.", Order = 1, GroupName = "Filtro ADX")]
+        public bool EnableADXFilter
+        {
+            get { return _enableADXFilter; }
+            set { _enableADXFilter = value; }
+        }
+
+        [NinjaScriptProperty]
+        [Range(2, 50)]
+        [Display(Name = "Período ADX", Description = "Período do indicador ADX (padrão: 14)", Order = 2, GroupName = "Filtro ADX")]
+        public int ADXPeriod
+        {
+            get { return _adxPeriod; }
+            set { _adxPeriod = Math.Max(2, value); }
+        }
+
+        [NinjaScriptProperty]
+        [Range(1, 100)]
+        [Display(Name = "Limiar ADX", Description = "Valor mínimo de ADX para considerar tendência. Abaixo = consolidação (padrão: 25)", Order = 3, GroupName = "Filtro ADX")]
+        public int ADXThreshold
+        {
+            get { return _adxThreshold; }
+            set { _adxThreshold = Math.Max(1, value); }
+        }
+
+        [NinjaScriptProperty]
+        [Display(Name = "Habilitar Trailing Stop", Description = "Quando habilitado usa trailing stop dinâmico. Quando desabilitado aplica breakeven após parcial.", Order = 4, GroupName = "Trailing Stop")]
+        public bool EnableTrailingStop
+        {
+            get { return _enableTrailingStop; }
+            set { _enableTrailingStop = value; }
         }
 
         [NinjaScriptProperty]

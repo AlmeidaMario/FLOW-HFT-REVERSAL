@@ -3,7 +3,7 @@
 > **Plataforma:** NinjaTrader 8  
 > **Linguagem:** NinjaScript (C#)  
 > **Instrumento:** Micro Nasdaq (MNQ)  
-> **Versao:** 2.0  
+> **Versao:** 3.0  
 
 ---
 
@@ -18,9 +18,10 @@ O mercado tende a definir uma direcao apos a abertura. A estrategia assume que, 
 ### Principais Caracteristicas
 
 - **Decisao inteligente da 1a entrada** via Cumulative Delta (pressao compradora vs vendedora)
+- **Filtro ADX** para evitar operar em mercado consolidado (lateral)
 - **Reversao automatica** a cada stop loss acionado
 - **Saida parcial** para garantir lucro rapido + alvo final para capturar tendencia
-- **Trailing Stop** dinamico que protege lucro a medida que o preco avanca
+- **Trailing Stop / Breakeven** configuravel — trailing dinamico ou breakeven apos parcial
 - **Gerenciamento de risco** com Max DrawDown e Max Profit diarios
 - **HUD no grafico** com status em tempo real
 
@@ -62,7 +63,23 @@ A entrada e dividida em 2 sinais:
 - **Sinal `_P` (Parcial):** `PartialContracts` contratos com alvo de 30 ticks
 - **Sinal `_T` (Target):** `Contracts - PartialContracts` contratos com alvo de 200 ticks
 
-### 2.4 Reversao de Fluxo
+### 2.4 Filtro ADX (Consolidacao)
+
+O **ADX (Average Directional Index)** e um indicador nativo e gratuito do NinjaTrader que mede a forca da tendencia, independentemente da direcao.
+
+| Parametro | Valor Padrao | Descricao |
+|---|---|---|
+| **Habilitar Filtro ADX** | Sim | Ativa/desativa o filtro |
+| **Periodo ADX** | 14 | Periodo de calculo do indicador |
+| **Limiar ADX** | 25 | Valor minimo para considerar tendencia |
+
+**Funcionamento:**
+- **ADX >= 25** → Mercado em tendencia → estrategia **opera normalmente**
+- **ADX < 25** → Mercado consolidado (lateral) → estrategia **nao abre** a 1a entrada e aguarda o proximo candle
+- O filtro e aplicado **apenas na decisao da 1a entrada**, nao afeta reversoes ja em andamento
+- Quando desabilitado, a estrategia ignora o ADX e opera baseada apenas no Cumulative Delta
+
+### 2.5 Reversao de Fluxo
 
 Quando o stop loss e acionado em **todos os contratos ativos**, a estrategia automaticamente:
 
@@ -71,20 +88,28 @@ Quando o stop loss e acionado em **todos os contratos ativos**, a estrategia aut
 3. No proximo tick, abre nova posicao com os mesmos parametros
 4. Repete ate que o alvo final seja atingido ou o dia encerre
 
-### 2.5 Trailing Stop
+### 2.6 Trailing Stop / Breakeven
+
+O modo de protecao do stop apos a parcial e **configuravel**:
 
 | Parametro | Valor Padrao | Descricao |
 |---|---|---|
+| **Habilitar Trailing Stop** | Sim | Ativa trailing dinamico. Quando desabilitado, usa breakeven |
 | **Trail Profit Trigger** | 4 ticks | Lucro minimo para ativar trailing |
 | **Trail Frequency** | 4 ticks | Incremento de ajuste do stop |
 
-**Funcionamento:**
+#### Modo TRAILING (habilitado)
 - Monitora o preco extremo (high para Long, low para Short)
 - Quando o lucro em ticks >= `TrailProfitTrigger`, calcula novo stop
 - Move o stop a cada `TrailFrequency` ticks de avanco
 - Valida que o stop esta no lado correto do mercado antes de ajustar
 
-### 2.6 Gerenciamento de Risco Diario
+#### Modo BREAKEVEN (trailing desabilitado)
+- Apos a parcial ser preenchida, o stop e movido para o **preco de entrada**
+- O contrato restante (alvo) opera sem risco a partir desse ponto
+- Se o preco voltar ao preco de entrada, a saida e no zero-a-zero
+
+### 2.7 Gerenciamento de Risco Diario
 
 | Parametro | Valor Padrao | Condicao | Acao |
 |---|---|---|---|
@@ -93,7 +118,7 @@ Quando o stop loss e acionado em **todos os contratos ativos**, a estrategia aut
 
 O PnL Total = PnL Realizado + PnL Nao Realizado (posicao aberta), calculado a cada tick.
 
-### 2.7 Encerramento do Dia
+### 2.8 Encerramento do Dia
 
 A estrategia para de operar quando qualquer condicao abaixo e atendida:
 - **Alvo final** atingido (200 ticks)
@@ -147,10 +172,19 @@ A estrategia para de operar quando qualquer condicao abaixo e atendida:
 | Ticks Alvo | 200 | 1-2000 | Alvo final em ticks |
 | Ticks Stop Loss | 80 | 1-1000 | Stop loss em ticks |
 
+#### Filtro ADX
+
+| Parametro | Padrao | Faixa | Descricao |
+|---|---|---|---|
+| Habilitar Filtro ADX | Sim | Sim/Nao | Ativa filtro de consolidacao |
+| Periodo ADX | 14 | 2-50 | Periodo do indicador ADX |
+| Limiar ADX | 25 | 1-100 | Valor minimo para tendencia |
+
 #### Trailing Stop
 
 | Parametro | Padrao | Faixa | Descricao |
 |---|---|---|---|
+| Habilitar Trailing Stop | Sim | Sim/Nao | Ativa trailing. Desabilitado = breakeven |
 | Trail Profit Trigger | 4 | 1-200 | Ticks para ativar trailing |
 | Trail Frequency | 4 | 1-200 | Frequencia de ajuste |
 
@@ -176,9 +210,11 @@ Ao ativar a estrategia, um painel aparece no canto superior esquerdo do grafico 
  PnL Aberto: +$8.50
  PnL Total:  +$23.50
 -------------------------
+ SL Mode:    TRAILING
  Trail SL:   21445.50
  Max DD:     $120
  Delta:      +3250
+ ADX:        28.5 (TEND)
  SL:80t  Parcial:30t  Alvo:200t
 ```
 
@@ -199,13 +235,24 @@ A estrategia imprime logs detalhados em **Tools → Output Window**:
 
 ```
 [FLOW_HFT] Decisao antecipada @ 11:34:50 — Delta=+1520  Vol=8430  → COMPRA
-[FLOW_HFT] Sinal COMPRA (Delta=+1520  Vol=8430)
+[FLOW_HFT] Sinal COMPRA (Delta=+1520  Vol=8430  ADX=28.5)
 [FLOW_HFT] EnterLong 2 contratos (LE_P=1 + LE_T=1)
 [FLOW_HFT] Entrada: LE_P @ 21450.25  Qtd=1
 [FLOW_HFT] Trail Stop -> 21447.50  (high=21455.00  +19t)
 [FLOW_HFT] Parcial @ 21457.75 Qtd=1. Contratos restantes: 1
 [FLOW_HFT] Stop preenchido #1/1 @ 21430.25  dir=1  mktPos=Flat
 [FLOW_HFT] Reversao agendada: SHORT
+```
+
+Quando o filtro ADX bloqueia a entrada:
+```
+[FLOW_HFT] ADX=18.3 < 25 — mercado consolidado, aguardando proxima vela. (Delta=+1520  Vol=8430)
+```
+
+Quando o breakeven e ativado (trailing desabilitado):
+```
+[FLOW_HFT] Parcial @ 21457.75 Qtd=1. Contratos restantes: 1
+[FLOW_HFT] BREAKEVEN ativado @ 21450.25
 ```
 
 ---
@@ -227,8 +274,8 @@ flowchart TD
     F -->|Sim| H{Reversao\nPendente?}
     H -->|Sim| I[Executa Reversao\nna direcao oposta]:::reversal
     H -->|Nao| J{1a Vela\nja processada?}
-    J -->|Nao| K[Fase 1:\nCumulative Delta]:::delta
-    J -->|Sim| L[Atualiza\nTrailing Stop]:::trail
+    J -->|Nao| K[Fase 1:\nDelta + ADX]:::delta
+    J -->|Sim| L[Atualiza\nTrailing/Breakeven]:::trail
     I --> M[Atualiza HUD]:::hud
     K --> M
     L --> M
@@ -245,7 +292,7 @@ flowchart TD
     classDef hud fill:#1a1a2e,stroke:#00d4ff,color:#e0e0e0
 ```
 
-### 4.2 Decisao da 1a Entrada via Cumulative Delta
+### 4.2 Filtro ADX + Decisao da 1a Entrada
 
 ```mermaid
 %%{init: {'theme': 'dark', 'themeVariables': {'primaryColor': '#1a1a2e', 'primaryTextColor': '#e0e0e0', 'primaryBorderColor': '#00d4ff', 'lineColor': '#00d4ff', 'secondaryColor': '#16213e', 'tertiaryColor': '#0f3460', 'background': '#0d1117'}}}%%
@@ -278,8 +325,16 @@ flowchart TD
     O --> C
 
     P --> Q{IsFirstTickOfBar?}
-    Q -->|Sim| R[Executa Ordem]:::exec
     Q -->|Nao| P
+    Q -->|Sim| R{Filtro ADX\nhabilitado?}
+
+    R -->|Nao| U[Executa Ordem]:::exec
+    R -->|Sim| S{ADX >= 25\nLimiar?}
+
+    S -->|Sim TEND| U
+    S -->|Nao CONS| T[Mercado consolidado\nReset delta\nAguarda proximo candle]:::blocked
+
+    T --> B
 
     classDef start fill:#0f3460,stroke:#00d4ff,color:#e0e0e0
     classDef proc fill:#16213e,stroke:#00d4ff,color:#e0e0e0
@@ -289,6 +344,7 @@ flowchart TD
     classDef neutral fill:#333333,stroke:#888888,color:#999999
     classDef wait fill:#333300,stroke:#ffcc00,color:#ffcc00
     classDef exec fill:#4a0080,stroke:#bb86fc,color:#ffffff
+    classDef blocked fill:#6b0000,stroke:#ff4444,color:#ff4444
 ```
 
 ### 4.3 Ciclo de Reversao
@@ -488,4 +544,4 @@ flowchart LR
 ---
 
 > **Autor:** Gerado automaticamente  
-> **Ultima atualizacao:** Fevereiro 2026
+> **Ultima atualizacao:** Marco 2026
